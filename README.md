@@ -64,3 +64,8 @@ The repository includes `graspseg_simulation.html`, a zero-install browser simul
 ## Author
 
 **Atharv** — [GitHub Profile](https://github.com/Atharv-05)
+Submitted by 
+Atharv Vashisht 102309026
+Agrim Mehta 102309060
+Pranay Gupta 102309025
+Idhant Mehta 102323064
