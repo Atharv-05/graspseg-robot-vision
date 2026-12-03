@@ -1,0 +1,1722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GraspSeg — YOLO11n-seg for Robot Grasping (OCID) 3D Simulation</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r128 & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    :root {
+      --hud-bg: rgba(11, 15, 25, 0.78);
+      --hud-border: rgba(56, 189, 248, 0.22);
+      --accent-cyan: #22d3ee;
+      --accent-green: #22c55e;
+      --accent-amber: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #070a12;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Glassmorphism Panels */
+    .hud-panel {
+      background: var(--hud-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--hud-border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    /* Custom Scrollbar for side drawers */
+    .hud-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .hud-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .hud-scroll::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.35);
+      border-radius: 9999px;
+    }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      background: rgba(51, 65, 85, 0.85);
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #22d3ee;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 10px rgba(34, 211, 238, 0.7);
+      cursor: pointer;
+    }
+
+    /* 3D Projected Priority Tag */
+    .priority-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+      z-index: 15;
+    }
+    .priority-tag:hover {
+      transform: translate(-50%, -115%) scale(1.08);
+      z-index: 25;
+    }
+
+    /* Mode Button Active State */
+    .mode-btn.active {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(34, 211, 238, 0.16));
+      border-color: rgba(34, 211, 238, 0.75);
+      color: #f8fafc;
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.2);
+    }
+
+    /* Pulse Dot */
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot {
+      animation: pulseGlow 1.6s infinite ease-in-out;
+    }
+
+    /* Drawer Transitions */
+    .drawer-left {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .drawer-left.collapsed {
+      transform: translateX(calc(-100% - 16px));
+    }
+    .drawer-right {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .drawer-right.collapsed {
+      transform: translateX(calc(100% + 16px));
+    }
+  </style>
+</head>
+<body class="w-screen h-screen relative overflow-hidden">
+
+  <!-- 3D WebGL Viewport -->
+  <div id="canvas-container" class="w-full h-full absolute inset-0 z-0"></div>
+
+  <!-- 3D Projected Floating Priority Tags Layer -->
+  <div id="tags-layer" class="absolute inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+  <!-- Top Translucent Engineering Telemetry HUD -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl hud-panel">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+        <svg class="w-5 h-5 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V6a2 2 0 012-2h2M4 16v2a2 2 0 002 2h2m8-16h2a2 2 0 012 2v2m-4 12h2a2 2 0 002-2v-2M9 12h6m-3-3v6" />
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-bold tracking-tight text-sm sm:text-base text-white">GraspSeg</span>
+          <span class="text-slate-500 hidden sm:inline">|</span>
+          <span id="hud-pipeline-label" class="font-mono-tech text-xs sm:text-sm text-cyan-300 font-semibold">YOLO11n-seg</span>
+          <span class="text-slate-500 hidden md:inline">|</span>
+          <span id="hud-metrics-banner" class="font-mono-tech text-[11px] sm:text-xs text-slate-300 hidden md:inline">
+            mAP50: <strong class="text-emerald-400">0.99</strong> | Mean IoU: <strong class="text-emerald-400">0.903</strong> | Grasp Yaw &amp; Width
+          </span>
+        </div>
+        <div class="text-[11px] text-slate-400 hidden sm:block">
+          OCID Cluttered Tabletop Digital Twin · 6-DOF Parallel-Jaw Manipulation Cell
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Status & Inference Latency -->
+    <div class="flex items-center gap-3 ml-auto">
+      <div class="flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-900/80 border border-slate-700/70">
+        <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span>
+        <span id="sim-status-text" class="font-mono-tech text-xs font-medium text-slate-200">IDLE · READY</span>
+      </div>
+      <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-700/70 font-mono-tech text-xs">
+        <span class="text-slate-400">LATENCY:</span>
+        <span id="hud-latency" class="text-cyan-300 font-semibold">157.8 ms</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Left Drawer Toggle Button -->
+  <button id="toggle-left-btn" title="Toggle Control Panel"
+    class="fixed top-20 left-3 z-30 p-2 rounded-lg hud-panel text-cyan-300 hover:text-white hover:border-cyan-400/60 transition flex items-center gap-1.5 text-xs font-medium">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" />
+    </svg>
+    <span class="hidden sm:inline">Controls</span>
+  </button>
+
+  <!-- Right Drawer Toggle Button -->
+  <button id="toggle-right-btn" title="Toggle Telemetry Panel"
+    class="fixed top-20 right-3 z-30 p-2 rounded-lg hud-panel text-cyan-300 hover:text-white hover:border-cyan-400/60 transition flex items-center gap-1.5 text-xs font-medium">
+    <span class="hidden sm:inline">Telemetry</span>
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+    </svg>
+  </button>
+
+  <!-- Left Collapsible Control Drawer -->
+  <aside id="left-drawer" class="drawer-left fixed top-32 left-3 bottom-3 w-72 max-w-[85vw] z-20 rounded-xl hud-panel flex flex-col overflow-hidden">
+    <div class="px-3.5 py-2.5 border-b border-slate-700/60 flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider text-cyan-300">Vision &amp; Robot Controls</span>
+      <span class="font-mono-tech text-[10px] text-slate-400">6-DOF CELL</span>
+    </div>
+
+    <div class="p-3.5 space-y-4 overflow-y-auto hud-scroll flex-1">
+      <!-- Pipeline Mode Switcher -->
+      <div>
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Vision Pipeline Mode</label>
+        <div class="grid grid-cols-1 gap-1.5">
+          <button data-mode="yolo" class="mode-btn active text-left px-3 py-2 rounded-lg border border-slate-700/70 bg-slate-900/50 hover:border-cyan-400/50 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">YOLO11n-seg + PCA</span>
+              <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">DEFAULT</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Instance masks, PCA minor-axis grasp &amp; base-distance rank</p>
+          </button>
+
+          <button data-mode="classical" class="mode-btn text-left px-3 py-2 rounded-lg border border-slate-700/70 bg-slate-900/50 hover:border-amber-400/50 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">Classical CV Baseline</span>
+              <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">FELZENSZWALB</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Fragmented over-segmentation &amp; noisy grasp axes</p>
+          </button>
+
+          <button data-mode="sam" class="mode-btn text-left px-3 py-2 rounded-lg border border-slate-700/70 bg-slate-900/50 hover:border-purple-400/50 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">Click-to-Segment</span>
+              <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">SAM 2.1</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Click any tabletop object to isolate mask &amp; grasp pose</p>
+          </button>
+
+          <button data-mode="raw" class="mode-btn text-left px-3 py-2 rounded-lg border border-slate-700/70 bg-slate-900/50 hover:border-slate-500 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">Raw RGB-D Feed</span>
+              <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">CLEAN</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Unprocessed 3D hardware &amp; overhead LED lighting</p>
+          </button>
+        </div>
+      </div>
+
+      <!-- Confidence Threshold Slider -->
+      <div class="pt-1 border-t border-slate-800/80">
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="conf-slider" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Confidence Threshold</label>
+          <span id="conf-value" class="font-mono-tech text-xs font-semibold text-cyan-300">0.45</span>
+        </div>
+        <input id="conf-slider" type="range" min="0.25" max="0.85" step="0.01" value="0.45" />
+        <div class="flex justify-between text-[10px] font-mono-tech text-slate-500 mt-1">
+          <span>0.25</span>
+          <span id="detected-count-label" class="text-slate-300">8 / 8 detected</span>
+          <span>0.85</span>
+        </div>
+      </div>
+
+      <!-- Overlay Visibility Toggles -->
+      <div class="pt-1 border-t border-slate-800/80">
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">3D Overlay Layers</label>
+        <div class="grid grid-cols-2 gap-1.5 text-xs">
+          <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-900/60 border border-slate-800 cursor-pointer hover:border-slate-600">
+            <input id="toggle-masks" type="checkbox" checked class="accent-cyan-400 rounded" />
+            <span class="text-[11px]">Seg Masks</span>
+          </label>
+          <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-900/60 border border-slate-800 cursor-pointer hover:border-slate-600">
+            <input id="toggle-pca" type="checkbox" checked class="accent-cyan-400 rounded" />
+            <span class="text-[11px]">PCA Grasp</span>
+          </label>
+          <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-900/60 border border-slate-800 cursor-pointer hover:border-slate-600">
+            <input id="toggle-tags" type="checkbox" checked class="accent-cyan-400 rounded" />
+            <span class="text-[11px]">Priority Tags</span>
+          </label>
+          <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-900/60 border border-slate-800 cursor-pointer hover:border-slate-600">
+            <input id="toggle-frustum" type="checkbox" checked class="accent-cyan-400 rounded" />
+            <span class="text-[11px]">Cam Frustum</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Robot Pick & Place Controls -->
+      <div class="pt-1 border-t border-slate-800/80 space-y-2">
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">6-DOF Manipulation</label>
+        <button id="btn-run-seq" class="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-semibold text-xs shadow-lg shadow-cyan-500/20 transition flex items-center justify-center gap-2">
+          <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" /></svg>
+          Run Pick Sequence
+        </button>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-pick-selected" class="py-1.5 px-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/70 text-slate-100 text-xs font-medium transition">
+            Pick Selected
+          </button>
+          <button id="btn-pause" class="py-1.5 px-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/70 text-amber-300 text-xs font-medium transition">
+            Pause
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-randomize" class="py-1.5 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition">
+            Randomize Clutter
+          </button>
+          <button id="btn-reset" class="py-1.5 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition">
+            Reset Scene
+          </button>
+        </div>
+      </div>
+
+      <!-- Camera Presets -->
+      <div class="pt-1 border-t border-slate-800/80">
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Camera Presets</label>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="cam-iso" class="py-1.5 px-2 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-medium transition">Isometric</button>
+          <button id="cam-top" class="py-1.5 px-2 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-medium transition">Overhead</button>
+          <button id="cam-arm" class="py-1.5 px-2 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-medium transition">Gripper</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right Collapsible Telemetry Panel -->
+  <aside id="right-drawer" class="drawer-right fixed top-32 right-3 bottom-3 w-80 max-w-[88vw] z-20 rounded-xl hud-panel flex flex-col overflow-hidden">
+    <div class="px-3.5 py-2.5 border-b border-slate-700/60 flex items-center justify-between">
+      <span class="text-xs font-semibold uppercase tracking-wider text-cyan-300">RGB-D Feed &amp; Telemetry</span>
+      <span class="font-mono-tech text-[10px] text-emerald-400">LIVE 60 FPS</span>
+    </div>
+
+    <div class="p-3.5 space-y-3.5 overflow-y-auto hud-scroll flex-1">
+      <!-- Live 2D Overhead RGB-D Vision Canvas -->
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Overhead RGB-D Camera</span>
+          <span id="pip-mode-badge" class="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">YOLO11n-seg</span>
+        </div>
+        <div class="relative rounded-lg overflow-hidden border border-slate-700/80 bg-slate-950">
+          <canvas id="rgbd-pip-canvas" width="288" height="176" class="w-full h-auto block"></canvas>
+          <div class="absolute bottom-1.5 left-2 font-mono-tech text-[9px] text-slate-400 bg-slate-950/70 px-1.5 py-0.5 rounded">
+            640×480 · DEPTH + RGB
+          </div>
+        </div>
+      </div>
+
+      <!-- Selected Object Grasp Inspector -->
+      <div class="p-3 rounded-lg bg-slate-900/75 border border-slate-700/70">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Selected Grasp Inspector</span>
+          <span id="insp-cornell" class="font-mono-tech text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">CORNELL PASS</span>
+        </div>
+
+        <div class="flex items-center justify-between mb-2.5">
+          <div class="flex items-center gap-2">
+            <span id="insp-color-swatch" class="w-3 h-3 rounded-full bg-cyan-400 border border-white/40"></span>
+            <span id="insp-name" class="text-sm font-semibold text-white">Ceramic Mug</span>
+          </div>
+          <span id="insp-rank" class="font-mono-tech text-xs font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded">#1</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 font-mono-tech text-[11px]">
+          <div class="p-2 rounded bg-slate-950/70 border border-slate-800">
+            <div class="text-slate-400 text-[10px]">CONFIDENCE</div>
+            <div id="insp-conf" class="text-cyan-300 font-semibold mt-0.5">0.94</div>
+          </div>
+          <div class="p-2 rounded bg-slate-950/70 border border-slate-800">
+            <div class="text-slate-400 text-[10px]">BASE DIST</div>
+            <div id="insp-dist" class="text-slate-100 font-semibold mt-0.5">412 mm</div>
+          </div>
+          <div class="p-2 rounded bg-slate-950/70 border border-slate-800">
+            <div class="text-slate-400 text-[10px]">PCA GRASP YAW</div>
+            <div id="insp-yaw" class="text-emerald-400 font-semibold mt-0.5">+32.4°</div>
+          </div>
+          <div class="p-2 rounded bg-slate-950/70 border border-slate-800">
+            <div class="text-slate-400 text-[10px]">JAW WIDTH</div>
+            <div id="insp-width" class="text-emerald-400 font-semibold mt-0.5">68 mm</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Benchmark Comparison Card -->
+      <div class="p-3 rounded-lg bg-slate-900/75 border border-slate-700/70">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">OCID Benchmark</span>
+          <span class="font-mono-tech text-[10px] text-slate-400">CPU EVAL</span>
+        </div>
+
+        <div class="grid grid-cols-3 text-[10px] font-mono-tech pb-1.5 border-b border-slate-800 text-slate-400">
+          <span>METRIC</span>
+          <span class="text-right text-cyan-300 font-semibold">YOLO11n</span>
+          <span class="text-right text-amber-300 font-semibold">CLASSICAL</span>
+        </div>
+
+        <div class="divide-y divide-slate-800/70 font-mono-tech text-[11px]">
+          <div class="grid grid-cols-3 py-1.5">
+            <span class="text-slate-300">mAP50 / F1</span>
+            <span class="text-right text-emerald-400 font-semibold">0.990</span>
+            <span class="text-right text-rose-400">0.193</span>
+          </div>
+          <div class="grid grid-cols-3 py-1.5">
+            <span class="text-slate-300">Mean IoU</span>
+            <span class="text-right text-emerald-400 font-semibold">0.903</span>
+            <span class="text-right text-rose-400">0.177</span>
+          </div>
+          <div class="grid grid-cols-3 py-1.5">
+            <span class="text-slate-300">Grasp Succ.</span>
+            <span class="text-right text-emerald-400 font-semibold">63.3%</span>
+            <span class="text-right text-rose-400">13.3%</span>
+          </div>
+          <div class="grid grid-cols-3 py-1.5">
+            <span class="text-slate-300">Latency</span>
+            <span class="text-right text-cyan-300 font-semibold">157.8 ms</span>
+            <span class="text-right text-amber-300">483.4 ms</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Subtle Bottom Hint -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-full hud-panel text-[11px] text-slate-300">
+    <span><strong class="text-cyan-300">Drag</strong> Orbit</span>
+    <span class="text-slate-600">·</span>
+    <span><strong class="text-cyan-300">Scroll</strong> Zoom</span>
+    <span class="text-slate-600">·</span>
+    <span><strong class="text-cyan-300">Click Object</strong> Inspect / SAM 2.1</span>
+  </div>
+
+  <!-- Main Three.js & Simulation Script -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. GLOBAL STATE & CONFIGURATION
+      // =========================================================================
+      const STATE = {
+        mode: 'yolo', // 'yolo' | 'classical' | 'sam' | 'raw'
+        confThreshold: 0.45,
+        showMasks: true,
+        showPCA: true,
+        showTags: true,
+        showFrustum: true,
+        selectedId: null,
+        isRunningSequence: false,
+        isPaused: false,
+        pickQueue: [],
+        pickedCount: 0,
+      };
+
+      const TABLE_Y = 0.0;
+      const TABLE_W = 4.2;
+      const TABLE_D = 2.8;
+      const ROBOT_BASE_POS = new THREE.Vector3(0, TABLE_Y, 1.28);
+      const DROP_BIN_POS = new THREE.Vector3(-1.72, TABLE_Y + 0.14, 0.18);
+
+      // OCID-style Cluttered Object Catalog
+      const OBJECT_CATALOG = [
+        { id: 'obj_mug', name: 'Ceramic Mug', type: 'mug', color: 0x38bdf8, segColor: '#38bdf8', conf: 0.96, w: 0.24, l: 0.28, h: 0.24, jawMM: 72 },
+        { id: 'obj_bowl', name: 'Ceramic Bowl', type: 'bowl', color: 0xf472b6, segColor: '#f472b6', conf: 0.93, w: 0.34, l: 0.34, h: 0.15, jawMM: 96 },
+        { id: 'obj_box', name: 'Cardboard Box', type: 'box', color: 0xf59e0b, segColor: '#f59e0b', conf: 0.91, w: 0.30, l: 0.40, h: 0.20, jawMM: 82 },
+        { id: 'obj_bottle', name: 'Water Bottle', type: 'bottle', color: 0x34d399, segColor: '#34d399', conf: 0.88, w: 0.16, l: 0.16, h: 0.42, jawMM: 54 },
+        { id: 'obj_can', name: 'Aluminum Can', type: 'can', color: 0xfb7185, segColor: '#fb7185', conf: 0.84, w: 0.16, l: 0.16, h: 0.26, jawMM: 56 },
+        { id: 'obj_wrench', name: 'Steel Wrench', type: 'wrench', color: 0xa78bfa, segColor: '#a78bfa', conf: 0.72, w: 0.12, l: 0.48, h: 0.05, jawMM: 36 },
+        { id: 'obj_driver', name: 'Screwdriver', type: 'screwdriver', color: 0xfacc15, segColor: '#facc15', conf: 0.58, w: 0.09, l: 0.42, h: 0.06, jawMM: 28 },
+        { id: 'obj_tin', name: 'Storage Tin', type: 'tin', color: 0x2dd4bf, segColor: '#2dd4bf', conf: 0.41, w: 0.24, l: 0.32, h: 0.16, jawMM: 68 }
+      ];
+
+      let scene, camera, renderer, controls, raycaster, mouse;
+      let cameraFrustumMesh = null;
+      let ledRingMesh = null;
+      let tableObjects = []; // Array of runtime object records
+      let classicalNoiseGroup = new THREE.Group();
+
+      // Robot Arm References
+      const robot = {
+        root: new THREE.Group(),
+        baseYaw: new THREE.Group(),
+        shoulder: new THREE.Group(),
+        elbow: new THREE.Group(),
+        wristPitch: new THREE.Group(),
+        wristYaw: new THREE.Group(),
+        leftFinger: null,
+        rightFinger: null,
+        graspAnchor: new THREE.Group(),
+        L1: 1.05,
+        L2: 0.98,
+        baseHeight: 0.36,
+        eeOffset: 0.28,
+        // Current interpolated EE state
+        currentPos: new THREE.Vector3(0, 1.15, 0.35),
+        targetPos: new THREE.Vector3(0, 1.15, 0.35),
+        currentYaw: 0,
+        targetYaw: 0,
+        currentJaw: 0.12,
+        targetJaw: 0.12,
+        // Pick & Place State Machine
+        phase: 'IDLE', // IDLE, APPROACH, LOWER, CLOSE, LIFT, TO_BIN, RELEASE, RETURN
+        activeObj: null,
+        phaseTimer: 0
+      };
+
+      // =========================================================================
+      // 2. THREE.JS SCENE & LIGHTING INITIALIZATION
+      // =========================================================================
+      function initScene() {
+        const container = document.getElementById('canvas-container');
+
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x070b14);
+        scene.fog = new THREE.FogExp2(0x070b14, 0.055);
+
+        camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 60);
+        camera.position.set(3.2, 3.1, 3.6);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
+        container.appendChild(renderer.domElement);
+
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.maxPolarAngle = Math.PI * 0.48;
+        controls.minDistance = 1.5;
+        controls.maxDistance = 11;
+        controls.target.set(0, 0.35, 0.05);
+
+        raycaster = new THREE.Raycaster();
+        mouse = new THREE.Vector2();
+
+        // Studio-Simulation Lighting
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.72);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xf8fafc, 1.15);
+        dirLight.position.set(3.8, 6.2, 3.5);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 1;
+        dirLight.shadow.camera.far = 16;
+        dirLight.shadow.camera.left = -3.5;
+        dirLight.shadow.camera.right = 3.5;
+        dirLight.shadow.camera.top = 3.5;
+        dirLight.shadow.camera.bottom = -3.5;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+
+        // Rim / Lab accent light
+        const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+        rimLight.position.set(-4.5, 3.2, -3.5);
+        scene.add(rimLight);
+
+        // Overhead Camera LED Ring Spotlight
+        const ringSpot = new THREE.SpotLight(0xe0f2fe, 1.35, 6.5, Math.PI * 0.36, 0.55, 1.2);
+        ringSpot.position.set(0, 2.28, -0.08);
+        ringSpot.target.position.set(0, 0, -0.08);
+        ringSpot.castShadow = true;
+        scene.add(ringSpot);
+        scene.add(ringSpot.target);
+
+        buildLabEnvironment();
+        buildWorkbenchAndBin();
+        buildGantryAndCamera();
+        buildRobotArm();
+        scene.add(classicalNoiseGroup);
+
+        spawnClutteredObjects(false);
+        updateVisionOverlays();
+      }
+
+      // =========================================================================
+      // 3. LAB ENVIRONMENT, WORKBENCH, GANTRY, CAMERA & DROP BIN
+      // =========================================================================
+      function buildLabEnvironment() {
+        // Subtle Dark Lab Floor Grid
+        const floorGrid = new THREE.GridHelper(26, 52, 0x1e293b, 0x0f172a);
+        floorGrid.position.y = -1.45;
+        scene.add(floorGrid);
+
+        const floorPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(32, 32),
+          new THREE.MeshStandardMaterial({ color: 0x060911, roughness: 0.9, metalness: 0.1 })
+        );
+        floorPlane.rotation.x = -Math.PI / 2;
+        floorPlane.position.y = -1.46;
+        floorPlane.receiveShadow = true;
+        scene.add(floorPlane);
+      }
+
+      function createMetricTableTexture() {
+        const c = document.createElement('canvas');
+        c.width = 1024;
+        c.height = 682;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        // Subtle noise/matte finish
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 1;
+        const step = 32;
+        for (let x = 0; x <= c.width; x += step) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.stroke();
+        }
+        for (let y = 0; y <= c.height; y += step) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+        }
+
+        // Major metric grid lines
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.lineWidth = 1.5;
+        for (let x = 0; x <= c.width; x += step * 4) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.stroke();
+        }
+        for (let y = 0; y <= c.height; y += step * 4) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+        }
+
+        // Workspace ROI dashed border
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+        ctx.setLineDash([10, 8]);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(190, 90, 644, 410);
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = '600 14px JetBrains Mono, monospace';
+        ctx.fillText('OCID WORKSPACE ROI · 1200 x 800 mm', 202, 114);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.anisotropy = 8;
+        return tex;
+      }
+
+      function buildWorkbenchAndBin() {
+        const tableGroup = new THREE.Group();
+
+        // Matte-gray tabletop with metric markings
+        const topGeo = new THREE.BoxGeometry(TABLE_W, 0.12, TABLE_D);
+        const topMat = new THREE.MeshStandardMaterial({
+          map: createMetricTableTexture(),
+          roughness: 0.78,
+          metalness: 0.12
+        });
+        const tableTop = new THREE.Mesh(topGeo, topMat);
+        tableTop.position.y = -0.06;
+        tableTop.receiveShadow = true;
+        tableGroup.add(tableTop);
+
+        // Dark anodized edge trim
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.65 });
+        const legPositions = [
+          [-TABLE_W / 2 + 0.15, -0.78, -TABLE_D / 2 + 0.15],
+          [TABLE_W / 2 - 0.15, -0.78, -TABLE_D / 2 + 0.15],
+          [-TABLE_W / 2 + 0.15, -0.78, TABLE_D / 2 - 0.15],
+          [TABLE_W / 2 - 0.15, -0.78, TABLE_D / 2 - 0.15]
+        ];
+        legPositions.forEach(([lx, ly, lz]) => {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.34, 0.11), frameMat);
+          leg.position.set(lx, ly, lz);
+          leg.castShadow = true;
+          tableGroup.add(leg);
+        });
+
+        // Side Drop / Placement Bin on left edge
+        const binGroup = new THREE.Group();
+        binGroup.position.set(DROP_BIN_POS.x, TABLE_Y, DROP_BIN_POS.z);
+
+        const binMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.35 });
+        const binAccent = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4, metalness: 0.4, emissive: 0x0284c7, emissiveIntensity: 0.25 });
+
+        const binBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.03, 0.88), binMat);
+        binBase.position.y = 0.015;
+        binBase.receiveShadow = true;
+        binGroup.add(binBase);
+
+        const wallThickness = 0.03;
+        const wallH = 0.22;
+        const walls = [
+          [0, wallH / 2, -0.44, 0.62, wallH, wallThickness],
+          [0, wallH / 2, 0.44, 0.62, wallH, wallThickness],
+          [-0.31, wallH / 2, 0, wallThickness, wallH, 0.88],
+          [0.31, wallH / 2, 0, wallThickness, wallH, 0.88]
+        ];
+        walls.forEach(([wx, wy, wz, ww, wh, wd]) => {
+          const wMesh = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), binMat);
+          wMesh.position.set(wx, wy, wz);
+          wMesh.castShadow = true;
+          wMesh.receiveShadow = true;
+          binGroup.add(wMesh);
+        });
+
+        // Cyan rim strip on drop bin
+        const rimStrip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.018, 0.90), binAccent);
+        rimStrip.position.y = wallH + 0.008;
+        binGroup.add(rimStrip);
+
+        tableGroup.add(binGroup);
+        scene.add(tableGroup);
+      }
+
+      function buildGantryAndCamera() {
+        const gantry = new THREE.Group();
+        const aluMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.82 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.6 });
+        const cableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 });
+
+        const postX = 1.85;
+        const postZ = -0.08;
+        const gantryH = 2.48;
+
+        // Left & Right Aluminum Extrusion Posts
+        [-postX, postX].forEach((px) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.10, gantryH, 0.10), aluMat);
+          post.position.set(px, gantryH / 2, postZ);
+          post.castShadow = true;
+          gantry.add(post);
+
+          // Base Mounting Plate
+          const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.24), darkMat);
+          basePlate.position.set(px, 0.015, postZ);
+          gantry.add(basePlate);
+
+          // Corner L-Bracket
+          const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.11), darkMat);
+          bracket.position.set(px > 0 ? px - 0.11 : px + 0.11, gantryH - 0.12, postZ);
+          gantry.add(bracket);
+        });
+
+        // Top Crossbar Rail
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(postX * 2 + 0.12, 0.10, 0.10), aluMat);
+        topRail.position.set(0, gantryH, postZ);
+        topRail.castShadow = true;
+        gantry.add(topRail);
+
+        // Compact Edge-Compute Module on Right Vertical Post
+        const edgeBox = new THREE.Group();
+        edgeBox.position.set(postX + 0.12, 1.35, postZ);
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 0.26), darkMat);
+        chassis.castShadow = true;
+        edgeBox.add(chassis);
+
+        // Status LEDs on Edge Compute
+        const ledGreen = new THREE.Mesh(
+          new THREE.SphereGeometry(0.014, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0x22c55e })
+        );
+        ledGreen.position.set(0.085, 0.11, 0.06);
+        edgeBox.add(ledGreen);
+
+        const ledCyan = new THREE.Mesh(
+          new THREE.SphereGeometry(0.014, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+        );
+        ledCyan.position.set(0.085, 0.06, 0.06);
+        edgeBox.add(ledCyan);
+        gantry.add(edgeBox);
+
+        // Braided Cable from Camera along Top Rail down to Edge-Compute
+        const cableCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.08, gantryH - 0.06, postZ),
+          new THREE.Vector3(0.95, gantryH + 0.07, postZ),
+          new THREE.Vector3(postX + 0.06, gantryH + 0.04, postZ),
+          new THREE.Vector3(postX + 0.08, 1.95, postZ),
+          new THREE.Vector3(postX + 0.11, 1.52, postZ)
+        ]);
+        const cableGeo = new THREE.TubeGeometry(cableCurve, 32, 0.016, 8, false);
+        const cableMesh = new THREE.Mesh(cableGeo, cableMat);
+        gantry.add(cableMesh);
+
+        // Overhead RGB-D Vision Camera Module
+        const camGroup = new THREE.Group();
+        camGroup.position.set(0, gantryH - 0.11, postZ);
+
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.20), darkMat);
+        housing.castShadow = true;
+        camGroup.add(housing);
+
+        const lensBarrel = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.065, 0.075, 0.08, 24),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.9 })
+        );
+        lensBarrel.position.y = -0.09;
+        camGroup.add(lensBarrel);
+
+        // Glowing LED Ring Light
+        ledRingMesh = new THREE.Mesh(
+          new THREE.TorusGeometry(0.095, 0.014, 12, 32),
+          new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+        );
+        ledRingMesh.rotation.x = Math.PI / 2;
+        ledRingMesh.position.y = -0.11;
+        camGroup.add(ledRingMesh);
+
+        // Toggleable Translucent Cyan Camera FOV Frustum
+        const frustumH = 2.25;
+        const frustumGeo = new THREE.ConeGeometry(1.75, frustumH, 4, 1, true);
+        frustumGeo.rotateY(Math.PI / 4);
+        const frustumMat = new THREE.MeshBasicMaterial({
+          color: 0x22d3ee,
+          transparent: true,
+          opacity: 0.07,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        cameraFrustumMesh = new THREE.Mesh(frustumGeo, frustumMat);
+        cameraFrustumMesh.position.y = -frustumH / 2 - 0.11;
+
+        const frustumWire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(frustumGeo),
+          new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.26 })
+        );
+        cameraFrustumMesh.add(frustumWire);
+        camGroup.add(cameraFrustumMesh);
+
+        gantry.add(camGroup);
+        scene.add(gantry);
+      }
+
+      // =========================================================================
+      // 4. 6-DOF COLLABORATIVE ROBOT ARM & PARALLEL-JAW GRIPPER
+      // =========================================================================
+      function buildRobotArm() {
+        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.28, metalness: 0.35 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 });
+        const cyanRingMat = new THREE.MeshStandardMaterial({
+          color: 0x22d3ee,
+          emissive: 0x06b6d4,
+          emissiveIntensity: 0.55,
+          roughness: 0.2
+        });
+
+        robot.root.position.copy(ROBOT_BASE_POS);
+
+        // Pedestal Base
+        const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.24, 0.14, 28), darkMat);
+        pedestal.position.y = 0.07;
+        pedestal.castShadow = true;
+        robot.root.add(pedestal);
+
+        // Base Yaw Group
+        robot.baseYaw.position.y = 0.14;
+        const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.22, 24), whiteMat);
+        turret.position.y = 0.11;
+        turret.castShadow = true;
+        robot.baseYaw.add(turret);
+
+        const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.014, 12, 32), cyanRingMat);
+        baseRing.rotation.x = Math.PI / 2;
+        baseRing.position.y = 0.19;
+        robot.baseYaw.add(baseRing);
+
+        // Shoulder Pivot
+        robot.shoulder.position.y = 0.22;
+        const shoulderJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 20), darkMat);
+        shoulderJoint.rotation.z = Math.PI / 2;
+        robot.shoulder.add(shoulderJoint);
+
+        // Upper Arm Link (L1)
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, robot.L1, 20), whiteMat);
+        upperArm.position.y = robot.L1 / 2;
+        upperArm.castShadow = true;
+        robot.shoulder.add(upperArm);
+
+        // Elbow Pivot
+        robot.elbow.position.y = robot.L1;
+        const elbowJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.19, 20), darkMat);
+        elbowJoint.rotation.z = Math.PI / 2;
+        robot.elbow.add(elbowJoint);
+
+        const elbowRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.011, 10, 24), cyanRingMat);
+        elbowRing.rotation.y = Math.PI / 2;
+        elbowRing.position.x = 0.095;
+        robot.elbow.add(elbowRing);
+
+        // Forearm Link (L2)
+        const foreArm = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, robot.L2, 20), whiteMat);
+        foreArm.position.y = robot.L2 / 2;
+        foreArm.castShadow = true;
+        robot.elbow.add(foreArm);
+
+        // Wrist Pitch (keeps gripper vertical pointing down)
+        robot.wristPitch.position.y = robot.L2;
+        const wristJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 18), darkMat);
+        wristJoint.rotation.z = Math.PI / 2;
+        robot.wristPitch.add(wristJoint);
+
+        // Wrist Yaw (rotates parallel-jaw gripper to match PCA grasp angle)
+        robot.wristYaw.position.y = -0.07;
+        const palm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.10), darkMat);
+        palm.position.y = -0.04;
+        palm.castShadow = true;
+        robot.wristYaw.add(palm);
+
+        const wristRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.01, 10, 24), cyanRingMat);
+        wristRing.rotation.x = Math.PI / 2;
+        wristRing.position.y = 0.0;
+        robot.wristYaw.add(wristRing);
+
+        // Two-Finger Parallel-Jaw Gripper
+        const fingerGeo = new THREE.BoxGeometry(0.028, 0.17, 0.055);
+        const fingerMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.65 });
+
+        robot.leftFinger = new THREE.Mesh(fingerGeo, fingerMat);
+        robot.leftFinger.position.set(-0.08, -0.15, 0);
+        robot.leftFinger.castShadow = true;
+        robot.wristYaw.add(robot.leftFinger);
+
+        robot.rightFinger = new THREE.Mesh(fingerGeo, fingerMat);
+        robot.rightFinger.position.set(0.08, -0.15, 0);
+        robot.rightFinger.castShadow = true;
+        robot.wristYaw.add(robot.rightFinger);
+
+        // Anchor point where grasped object attaches
+        robot.graspAnchor.position.set(0, -0.21, 0);
+        robot.wristYaw.add(robot.graspAnchor);
+
+        robot.wristPitch.add(robot.wristYaw);
+        robot.elbow.add(robot.wristPitch);
+        robot.shoulder.add(robot.elbow);
+        robot.baseYaw.add(robot.shoulder);
+        robot.root.add(robot.baseYaw);
+        scene.add(robot.root);
+
+        solveRobotIK(robot.currentPos, robot.currentYaw, robot.currentJaw);
+      }
+
+      // Analytical 2-Link + Base Yaw + Vertical Wrist IK
+      function solveRobotIK(worldTarget, graspYaw, jawOpening) {
+        // Compute wrist center (above grasp target by eeOffset)
+        const dx = worldTarget.x - ROBOT_BASE_POS.x;
+        const dz = worldTarget.z - ROBOT_BASE_POS.z;
+        const baseAngle = Math.atan2(dx, dz);
+
+        const horizDist = Math.sqrt(dx * dx + dz * dz);
+        const wristY = (worldTarget.y + robot.eeOffset) - (ROBOT_BASE_POS.y + robot.baseHeight);
+
+        const L1 = robot.L1;
+        const L2 = robot.L2;
+        let dist = Math.sqrt(horizDist * horizDist + wristY * wristY);
+        const maxReach = (L1 + L2) * 0.97;
+        if (dist > maxReach) dist = maxReach;
+        if (dist < 0.25) dist = 0.25;
+
+        const cosElbow = THREE.MathUtils.clamp((dist * dist - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+        const elbowAngle = Math.acos(cosElbow); // bend forward
+
+        const alpha = Math.atan2(horizDist, wristY);
+        const cosBeta = THREE.MathUtils.clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
+        const beta = Math.acos(cosBeta);
+
+        const shoulderAngle = alpha - beta;
+
+        robot.baseYaw.rotation.y = baseAngle;
+        robot.shoulder.rotation.x = shoulderAngle;
+        robot.elbow.rotation.x = elbowAngle;
+        // Keep gripper pointing straight down
+        robot.wristPitch.rotation.x = -(shoulderAngle + elbowAngle);
+        // Align parallel-jaw gripper with PCA minor axis yaw
+        robot.wristYaw.rotation.y = graspYaw - baseAngle;
+
+        // Animate parallel jaws
+        const halfJaw = THREE.MathUtils.clamp(jawOpening * 0.5, 0.025, 0.115);
+        robot.leftFinger.position.x = -halfJaw;
+        robot.rightFinger.position.x = halfJaw;
+      }
+
+      // =========================================================================
+      // 5. OCID CLUTTERED 3D OBJECTS & VISION OVERLAYS
+      // =========================================================================
+      function createObjectMesh(spec) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.42, metalness: 0.18 });
+        const metalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85 });
+
+        if (spec.type === 'mug') {
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.10, spec.h, 24), mat);
+          body.position.y = spec.h / 2;
+          body.castShadow = true; body.receiveShadow = true;
+          group.add(body);
+          const handle = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.018, 10, 20, Math.PI), mat);
+          handle.position.set(0.11, spec.h * 0.52, 0);
+          handle.rotation.z = -Math.PI / 2;
+          group.add(handle);
+        } else if (spec.type === 'bowl') {
+          const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.11, spec.h, 24), mat);
+          bowl.position.y = spec.h / 2;
+          bowl.castShadow = true; bowl.receiveShadow = true;
+          group.add(bowl);
+        } else if (spec.type === 'box' || spec.type === 'tin') {
+          const boxMat = spec.type === 'box'
+            ? new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.85, metalness: 0.05 })
+            : mat;
+          const box = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.l), boxMat);
+          box.position.y = spec.h / 2;
+          box.castShadow = true; box.receiveShadow = true;
+          group.add(box);
+        } else if (spec.type === 'bottle') {
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.28, 20), mat);
+          base.position.y = 0.14; base.castShadow = true;
+          group.add(base);
+          const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.075, 0.14, 16), mat);
+          neck.position.y = 0.35; neck.castShadow = true;
+          group.add(neck);
+        } else if (spec.type === 'can') {
+          const can = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, spec.h, 22), mat);
+          can.position.y = spec.h / 2; can.castShadow = true;
+          group.add(can);
+          const topRim = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.012, 22), metalMat);
+          topRim.position.y = spec.h + 0.005;
+          group.add(topRim);
+        } else if (spec.type === 'wrench') {
+          const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.028, spec.l * 0.78), metalMat);
+          shaft.position.y = 0.025; shaft.castShadow = true;
+          group.add(shaft);
+          const head = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.032, 16), metalMat);
+          head.position.set(0, 0.025, spec.l * 0.38); head.castShadow = true;
+          group.add(head);
+        } else if (spec.type === 'screwdriver') {
+          const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.032, 0.16, 16), mat);
+          handle.rotation.x = Math.PI / 2;
+          handle.position.set(0, 0.035, -0.10); handle.castShadow = true;
+          group.add(handle);
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 12), metalMat);
+          rod.rotation.x = Math.PI / 2;
+          rod.position.set(0, 0.035, 0.10); rod.castShadow = true;
+          group.add(rod);
+        }
+
+        // Tag all meshes for raycasting
+        group.traverse((child) => {
+          if (child.isMesh) child.userData.objId = spec.id;
+        });
+
+        return group;
+      }
+
+      function createOverlayGroup(spec) {
+        const overlays = {
+          root: new THREE.Group(),
+          segGroup: new THREE.Group(),
+          pcaGroup: new THREE.Group()
+        };
+
+        // 1. Semi-transparent color-coded instance segmentation shell + glowing contour ring
+        const shellGeo = new THREE.BoxGeometry(spec.w + 0.04, spec.h + 0.03, spec.l + 0.04);
+        const shellMat = new THREE.MeshBasicMaterial({
+          color: spec.segColor,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false
+        });
+        const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+        shellMesh.position.y = spec.h / 2 + 0.01;
+        overlays.segGroup.add(shellMesh);
+
+        const contourEdges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(shellGeo),
+          new THREE.LineBasicMaterial({ color: spec.segColor })
+        );
+        contourEdges.position.y = spec.h / 2 + 0.01;
+        overlays.segGroup.add(contourEdges);
+
+        // Ground-projected glowing contour footprint
+        const ringGeo = new THREE.RingGeometry(Math.max(spec.w, spec.l) * 0.48, Math.max(spec.w, spec.l) * 0.54, 28);
+        const ringMesh = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({ color: spec.segColor, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+        );
+        ringMesh.rotation.x = -Math.PI / 2;
+        ringMesh.position.y = 0.008;
+        overlays.segGroup.add(ringMesh);
+
+        // 2. PCA Grasp Pose Overlay (Yellow Centroid + Minor-Axis Green Parallel-Jaw Line & Finger Plates)
+        const topY = spec.h + 0.04;
+
+        // Bright yellow center grasp dot
+        const centroidDot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.026, 16, 16),
+          new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+        );
+        centroidDot.position.y = topY;
+        overlays.pcaGroup.add(centroidDot);
+
+        // Major PCA axis (subtle cyan dashed/thin line along length Z)
+        const majorGeo = new THREE.BoxGeometry(0.008, 0.008, spec.l * 0.95);
+        const majorLine = new THREE.Mesh(majorGeo, new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75 }));
+        majorLine.position.y = topY;
+        overlays.pcaGroup.add(majorLine);
+
+        // Minor PCA axis (green parallel-jaw gripper line across width X)
+        const graspSpan = spec.w + 0.08;
+        const greenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+        const graspBar = new THREE.Mesh(new THREE.BoxGeometry(graspSpan, 0.014, 0.014), greenMat);
+        graspBar.position.y = topY;
+        overlays.pcaGroup.add(graspBar);
+
+        // Perpendicular parallel-jaw finger plates
+        const plateGeo = new THREE.BoxGeometry(0.016, 0.036, 0.11);
+        const leftPlate = new THREE.Mesh(plateGeo, greenMat);
+        leftPlate.position.set(-graspSpan / 2, topY, 0);
+        overlays.pcaGroup.add(leftPlate);
+
+        const rightPlate = new THREE.Mesh(plateGeo, greenMat);
+        rightPlate.position.set(graspSpan / 2, topY, 0);
+        overlays.pcaGroup.add(rightPlate);
+
+        overlays.root.add(overlays.segGroup);
+        overlays.root.add(overlays.pcaGroup);
+        return overlays;
+      }
+
+      function generateClutteredPoses(randomize) {
+        const defaultPoses = [
+          { x: -0.22, z: 0.25, yaw: 0.45 },
+          { x: 0.34, z: 0.18, yaw: -0.30 },
+          { x: -0.68, z: -0.18, yaw: 0.22 },
+          { x: 0.78, z: -0.12, yaw: 0.85 },
+          { x: 0.12, z: -0.34, yaw: -0.55 },
+          { x: -0.18, z: -0.52, yaw: 1.15 },
+          { x: 0.62, z: 0.34, yaw: -0.92 },
+          { x: -0.78, z: 0.32, yaw: 0.65 }
+        ];
+        if (!randomize) return defaultPoses;
+
+        const poses = [];
+        for (let i = 0; i < OBJECT_CATALOG.length; i++) {
+          let placed = false;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const x = THREE.MathUtils.randFloat(-0.95, 0.95);
+            const z = THREE.MathUtils.randFloat(-0.62, 0.42);
+            const yaw = THREE.MathUtils.randFloat(-Math.PI / 2, Math.PI / 2);
+            let ok = true;
+            for (const p of poses) {
+              if (Math.hypot(p.x - x, p.z - z) < 0.36) { ok = false; break; }
+            }
+            if (ok) {
+              poses.push({ x, z, yaw });
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) poses.push(defaultPoses[i]);
+        }
+        return poses;
+      }
+
+      function spawnClutteredObjects(randomize = false) {
+        // Clear existing objects
+        tableObjects.forEach((o) => {
+          if (o.root.parent) o.root.parent.remove(o.root);
+          if (o.tagEl && o.tagEl.parentNode) o.tagEl.parentNode.removeChild(o.tagEl);
+        });
+        tableObjects = [];
+        STATE.pickedCount = 0;
+
+        const poses = generateClutteredPoses(randomize);
+        const tagsLayer = document.getElementById('tags-layer');
+
+        OBJECT_CATALOG.forEach((spec, idx) => {
+          const root = new THREE.Group();
+          const p = poses[idx];
+          root.position.set(p.x, TABLE_Y, p.z);
+          root.rotation.y = p.yaw;
+
+          const meshGroup = createObjectMesh(spec);
+          const overlays = createOverlayGroup(spec);
+          root.add(meshGroup);
+          root.add(overlays.root);
+          scene.add(root);
+
+          // Create Floating HTML Priority Tag
+          const tagEl = document.createElement('div');
+          tagEl.className = 'priority-tag px-2 py-0.5 rounded-md font-mono-tech text-[11px] font-bold shadow-lg border flex items-center gap-1';
+          tagEl.style.backgroundColor = 'rgba(15, 23, 42, 0.88)';
+          tagEl.style.borderColor = spec.segColor;
+          tagEl.style.color = '#f8fafc';
+          tagEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectObject(spec.id);
+          });
+          tagsLayer.appendChild(tagEl);
+
+          tableObjects.push({
+            ...spec,
+            root,
+            meshGroup,
+            overlays,
+            tagEl,
+            picked: false,
+            rank: null,
+            baseDistMM: 0
+          });
+        });
+
+        buildClassicalCVNoise();
+        recomputePickRanks();
+
+        // Select #1 by default
+        const firstRanked = tableObjects.find((o) => o.rank === 1);
+        if (firstRanked) selectObject(firstRanked.id);
+      }
+
+      // Build fragmented Classical CV (Felzenszwalb) over-segmentation clutter
+      function buildClassicalCVNoise() {
+        while (classicalNoiseGroup.children.length > 0) {
+          classicalNoiseGroup.remove(classicalNoiseGroup.children[0]);
+        }
+
+        const redMat = new THREE.LineBasicMaterial({ color: 0xf97316 });
+        const badGraspMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+        tableObjects.forEach((obj) => {
+          // 2-3 fragmented misaligned boxes per object
+          for (let i = 0; i < 3; i++) {
+            const bw = obj.w * THREE.MathUtils.randFloat(0.45, 0.85);
+            const bh = obj.h * THREE.MathUtils.randFloat(0.4, 0.9);
+            const bl = obj.l * THREE.MathUtils.randFloat(0.45, 0.85);
+            const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, bh, bl)), redMat);
+            box.position.set(
+              obj.root.position.x + THREE.MathUtils.randFloat(-0.08, 0.08),
+              bh / 2 + 0.01,
+              obj.root.position.z + THREE.MathUtils.randFloat(-0.08, 0.08)
+            );
+            box.rotation.y = obj.root.rotation.y + THREE.MathUtils.randFloat(-0.6, 0.6);
+            classicalNoiseGroup.add(box);
+          }
+
+          // Misaligned red grasp bar
+          const badBar = new THREE.Mesh(new THREE.BoxGeometry(obj.w + 0.14, 0.014, 0.014), badGraspMat);
+          badBar.position.set(obj.root.position.x + 0.05, obj.h + 0.05, obj.root.position.z - 0.04);
+          badBar.rotation.y = obj.root.rotation.y + 0.9;
+          classicalNoiseGroup.add(badBar);
+        });
+
+        // Add 3 false-positive background clutter boxes
+        for (let f = 0; f < 3; f++) {
+          const fp = new THREE.LineSegments(
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(0.24, 0.06, 0.22)),
+            new THREE.LineBasicMaterial({ color: 0xef4444 })
+          );
+          fp.position.set(THREE.MathUtils.randFloat(-1.1, 1.1), 0.04, THREE.MathUtils.randFloat(-0.7, 0.5));
+          classicalNoiseGroup.add(fp);
+        }
+      }
+
+      // =========================================================================
+      // 6. PICK PRIORITY RANKING & OVERLAY VISIBILITY
+      // =========================================================================
+      function recomputePickRanks() {
+        const active = tableObjects.filter((o) => !o.picked && o.conf >= STATE.confThreshold);
+
+        active.forEach((o) => {
+          const distMeters = Math.hypot(
+            o.root.position.x - ROBOT_BASE_POS.x,
+            o.root.position.z - ROBOT_BASE_POS.z
+          );
+          o.baseDistMM = Math.round(distMeters * 500); // scaled to realistic mm
+        });
+
+        active.sort((a, b) => a.baseDistMM - b.baseDistMM);
+
+        tableObjects.forEach((o) => { o.rank = null; });
+        active.forEach((o, idx) => { o.rank = idx + 1; });
+
+        const totalUnpicked = tableObjects.filter((o) => !o.picked).length;
+        document.getElementById('detected-count-label').textContent = `${active.length} / ${totalUnpicked} detected`;
+
+        updateVisionOverlays();
+        updateInspector();
+      }
+
+      function updateVisionOverlays() {
+        if (cameraFrustumMesh) cameraFrustumMesh.visible = STATE.showFrustum;
+
+        classicalNoiseGroup.visible = (STATE.mode === 'classical');
+
+        tableObjects.forEach((o) => {
+          if (o.picked) {
+            o.overlays.root.visible = false;
+            o.tagEl.style.display = 'none';
+            return;
+          }
+
+          const isDetected = o.rank !== null;
+          let showSeg = false;
+          let showPCA = false;
+          let showTag = false;
+
+          if (STATE.mode === 'yolo') {
+            showSeg = isDetected && STATE.showMasks;
+            showPCA = isDetected && STATE.showPCA;
+            showTag = isDetected && STATE.showTags;
+          } else if (STATE.mode === 'sam') {
+            const isSel = (o.id === STATE.selectedId);
+            showSeg = isSel && STATE.showMasks;
+            showPCA = isSel && STATE.showPCA;
+            showTag = isSel && STATE.showTags;
+          } else if (STATE.mode === 'classical' || STATE.mode === 'raw') {
+            showSeg = false;
+            showPCA = false;
+            showTag = false;
+          }
+
+          o.overlays.root.visible = showSeg || showPCA;
+          o.overlays.segGroup.visible = showSeg;
+          o.overlays.pcaGroup.visible = showPCA;
+
+          if (showTag) {
+            o.tagEl.style.display = 'flex';
+            const isSel = o.id === STATE.selectedId;
+            o.tagEl.style.boxShadow = isSel ? `0 0 14px ${o.segColor}` : 'none';
+            o.tagEl.innerHTML = `<span style="color:${o.segColor}">#${o.rank || 'SAM'}</span><span>${o.name.split(' ')[0]}</span>`;
+          } else {
+            o.tagEl.style.display = 'none';
+          }
+        });
+
+        // Update Top HUD Mode Labels
+        const labelMap = {
+          yolo: ['YOLO11n-seg', '157.8 ms', 'YOLO11n-seg'],
+          classical: ['Classical CV (Felzenszwalb)', '483.4 ms', 'CLASSICAL CV'],
+          sam: ['SAM 2.1 Click-to-Segment', '214.2 ms', 'SAM 2.1'],
+          raw: ['Raw RGB-D Stream', '16.6 ms', 'RAW RGB-D']
+        };
+        const [title, lat, pip] = labelMap[STATE.mode];
+        document.getElementById('hud-pipeline-label').textContent = title;
+        document.getElementById('hud-latency').textContent = lat;
+        document.getElementById('pip-mode-badge').textContent = pip;
+      }
+
+      function selectObject(objId) {
+        STATE.selectedId = objId;
+        updateVisionOverlays();
+        updateInspector();
+      }
+
+      function updateInspector() {
+        const obj = tableObjects.find((o) => o.id === STATE.selectedId) || tableObjects.find((o) => !o.picked);
+        if (!obj) return;
+
+        document.getElementById('insp-name').textContent = obj.name;
+        document.getElementById('insp-color-swatch').style.backgroundColor = obj.segColor;
+        document.getElementById('insp-rank').textContent = obj.picked ? 'PICKED' : (obj.rank ? `#${obj.rank}` : 'FILTERED');
+        document.getElementById('insp-conf').textContent = obj.conf.toFixed(2);
+        document.getElementById('insp-dist').textContent = `${obj.baseDistMM || Math.round(Math.hypot(obj.root.position.x - ROBOT_BASE_POS.x, obj.root.position.z - ROBOT_BASE_POS.z) * 500)} mm`;
+
+        const yawDeg = THREE.MathUtils.radToDeg(obj.root.rotation.y);
+        document.getElementById('insp-yaw').textContent = `${yawDeg >= 0 ? '+' : ''}${yawDeg.toFixed(1)}°`;
+        document.getElementById('insp-width').textContent = `${obj.jawMM} mm`;
+
+        const cornellEl = document.getElementById('insp-cornell');
+        const pass = STATE.mode !== 'classical' && obj.conf >= STATE.confThreshold;
+        cornellEl.textContent = pass ? 'CORNELL PASS' : 'CORNELL FAIL';
+        cornellEl.className = pass
+          ? 'font-mono-tech text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+          : 'font-mono-tech text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40';
+      }
+
+      // =========================================================================
+      // 7. LIVE 2D OVERHEAD RGB-D VISION CANVAS (PiP)
+      // =========================================================================
+      function renderOverheadPiP() {
+        const canvas = document.getElementById('rgbd-pip-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width;
+        const H = canvas.height;
+
+        // Dark tabletop background
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle metric grid
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 24) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+        }
+        for (let y = 0; y < H; y += 24) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+        }
+
+        // Map world (x in [-1.5, 1.5], z in [-1.0, 0.9]) to canvas
+        const toPx = (wx, wz) => ({
+          x: ((wx + 1.5) / 3.0) * W,
+          y: ((wz + 1.0) / 1.9) * H
+        });
+
+        // Draw robot base indicator at bottom center
+        const rb = toPx(ROBOT_BASE_POS.x, 0.82);
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(rb.x, rb.y, 4, 0, Math.PI * 2); ctx.fill();
+
+        tableObjects.forEach((o) => {
+          if (o.picked) return;
+          const p = toPx(o.root.position.x, o.root.position.z);
+          const rw = (o.w / 3.0) * W;
+          const rl = (o.l / 1.9) * H;
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(-o.root.rotation.y);
+
+          // Object body
+          ctx.fillStyle = (STATE.mode === 'raw') ? '#64748b' : o.segColor + '55';
+          ctx.strokeStyle = (STATE.mode === 'raw') ? '#94a3b8' : o.segColor;
+          ctx.lineWidth = (o.id === STATE.selectedId) ? 2 : 1;
+          ctx.fillRect(-rw / 2, -rl / 2, rw, rl);
+          ctx.strokeRect(-rw / 2, -rl / 2, rw, rl);
+
+          // Mode-specific overlays
+          if (STATE.mode === 'yolo' && o.rank !== null) {
+            // Green parallel-jaw gripper line
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(-rw / 2 - 4, 0); ctx.lineTo(rw / 2 + 4, 0); ctx.stroke();
+            // Yellow centroid dot
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+          } else if (STATE.mode === 'sam' && o.id === STATE.selectedId) {
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(-rw / 2 - 5, 0); ctx.lineTo(rw / 2 + 5, 0); ctx.stroke();
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
+          } else if (STATE.mode === 'classical') {
+            ctx.strokeStyle = '#f97316';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-rw / 2 + 4, -rl / 2 - 3, rw * 0.65, rl * 0.7);
+            ctx.strokeStyle = '#ef4444';
+            ctx.beginPath(); ctx.moveTo(-8, -6); ctx.lineTo(10, 7); ctx.stroke();
+          }
+
+          ctx.restore();
+
+          // Priority rank label
+          if (STATE.mode === 'yolo' && o.rank !== null) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 9px JetBrains Mono, monospace';
+            ctx.fillText(`#${o.rank}`, p.x + 5, p.y - 5);
+          }
+        });
+      }
+
+      // =========================================================================
+      // 8. 6-DOF PICK-AND-PLACE ANIMATION STATE MACHINE
+      // =========================================================================
+      function setSimStatus(text, colorClass = 'bg-emerald-400') {
+        document.getElementById('sim-status-text').textContent = text;
+        const dot = document.getElementById('status-dot');
+        dot.className = `w-2 h-2 rounded-full pulse-dot ${colorClass}`;
+      }
+
+      function startPickObject(obj) {
+        if (!obj || obj.picked) return;
+        robot.activeObj = obj;
+        robot.phase = 'APPROACH';
+        robot.phaseTimer = 0;
+        selectObject(obj.id);
+        setSimStatus(`PICKING #${obj.rank || ''} · ${obj.name.toUpperCase()}`, 'bg-cyan-400');
+      }
+
+      function startPickSequence() {
+        const ranked = tableObjects
+          .filter((o) => !o.picked && o.rank !== null)
+          .sort((a, b) => a.rank - b.rank);
+        if (ranked.length === 0) {
+          setSimStatus('QUEUE EMPTY · RESET SCENE', 'bg-amber-400');
+          return;
+        }
+        STATE.isRunningSequence = true;
+        STATE.isPaused = false;
+        document.getElementById('btn-pause').textContent = 'Pause';
+        STATE.pickQueue = ranked;
+        startPickObject(STATE.pickQueue.shift());
+      }
+
+      function updateRobotStateMachine(dt) {
+        if (STATE.isPaused || robot.phase === 'IDLE') return;
+
+        const obj = robot.activeObj;
+        const speed = 3.2 * dt;
+
+        if (robot.phase === 'APPROACH') {
+          robot.targetPos.set(obj.root.position.x, obj.h + 0.45, obj.root.position.z);
+          robot.targetYaw = obj.root.rotation.y;
+          robot.targetJaw = Math.min(0.22, obj.w + 0.06);
+          if (robot.currentPos.distanceTo(robot.targetPos) < 0.03) {
+            robot.phase = 'LOWER';
+          }
+        } else if (robot.phase === 'LOWER') {
+          robot.targetPos.set(obj.root.position.x, obj.h * 0.55 + 0.04, obj.root.position.z);
+          if (robot.currentPos.distanceTo(robot.targetPos) < 0.025) {
+            robot.phase = 'CLOSE';
+            robot.phaseTimer = 0;
+          }
+        } else if (robot.phase === 'CLOSE') {
+          robot.targetJaw = Math.max(0.05, obj.w * 0.65);
+          robot.phaseTimer += dt;
+          if (robot.phaseTimer > 0.35) {
+            // Attach object to gripper
+            obj.overlays.root.visible = false;
+            obj.tagEl.style.display = 'none';
+            robot.graspAnchor.attach(obj.root);
+            robot.phase = 'LIFT';
+          }
+        } else if (robot.phase === 'LIFT') {
+          robot.targetPos.set(robot.currentPos.x, 1.05, robot.currentPos.z);
+          if (robot.currentPos.distanceTo(robot.targetPos) < 0.04) {
+            robot.phase = 'TO_BIN';
+          }
+        } else if (robot.phase === 'TO_BIN') {
+          robot.targetPos.set(DROP_BIN_POS.x, 0.85, DROP_BIN_POS.z);
+          robot.targetYaw = 0;
+          if (robot.currentPos.distanceTo(robot.targetPos) < 0.04) {
+            robot.phase = 'RELEASE';
+            robot.phaseTimer = 0;
+          }
+        } else if (robot.phase === 'RELEASE') {
+          robot.targetJaw = 0.20;
+          robot.phaseTimer += dt;
+          if (robot.phaseTimer > 0.3) {
+            // Release object neatly inside drop bin
+            scene.attach(obj.root);
+            const offsetZ = ((STATE.pickedCount % 3) - 1) * 0.22;
+            const offsetX = (Math.floor(STATE.pickedCount / 3) - 0.5) * 0.20;
+            obj.root.position.set(DROP_BIN_POS.x + offsetX, TABLE_Y + 0.04, DROP_BIN_POS.z + offsetZ);
+            obj.root.rotation.set(0, 0, 0);
+            obj.picked = true;
+            STATE.pickedCount++;
+            recomputePickRanks();
+
+            if (STATE.isRunningSequence && STATE.pickQueue.length > 0) {
+              const nextObj = STATE.pickQueue.shift();
+              startPickObject(nextObj);
+            } else {
+              STATE.isRunningSequence = false;
+              robot.phase = 'RETURN';
+            }
+          }
+        } else if (robot.phase === 'RETURN') {
+          robot.targetPos.set(0, 1.15, 0.35);
+          robot.targetYaw = 0;
+          robot.targetJaw = 0.12;
+          if (robot.currentPos.distanceTo(robot.targetPos) < 0.03) {
+            robot.phase = 'IDLE';
+            robot.activeObj = null;
+            setSimStatus('COMPLETE · READY', 'bg-emerald-400');
+          }
+        }
+
+        // Smooth interpolation
+        robot.currentPos.lerp(robot.targetPos, Math.min(1, speed));
+        robot.currentYaw += (robot.targetYaw - robot.currentYaw) * Math.min(1, speed * 1.4);
+        robot.currentJaw += (robot.targetJaw - robot.currentJaw) * Math.min(1, speed * 2.2);
+
+        solveRobotIK(robot.currentPos, robot.currentYaw, robot.currentJaw);
+      }
+
+      // =========================================================================
+      // 9. PROJECTED 3D PRIORITY TAGS UPDATE
+      // =========================================================================
+      function updateProjectedTags() {
+        const tempV = new THREE.Vector3();
+        tableObjects.forEach((o) => {
+          if (o.tagEl.style.display === 'none') return;
+          tempV.set(o.root.position.x, o.root.position.y + o.h + 0.18, o.root.position.z);
+          tempV.project(camera);
+
+          if (tempV.z > 1) {
+            o.tagEl.style.opacity = '0';
+            return;
+          }
+          o.tagEl.style.opacity = '1';
+          const x = (tempV.x * 0.5 + 0.5) * window.innerWidth;
+          const y = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
+          o.tagEl.style.left = `${x}px`;
+          o.tagEl.style.top = `${y}px`;
+        });
+      }
+
+      // =========================================================================
+      // 10. UI EVENT LISTENERS & INTERACTION
+      // =========================================================================
+      function bindUIEvents() {
+        // Collapsible Drawers
+        document.getElementById('toggle-left-btn').addEventListener('click', () => {
+          document.getElementById('left-drawer').classList.toggle('collapsed');
+        });
+        document.getElementById('toggle-right-btn').addEventListener('click', () => {
+          document.getElementById('right-drawer').classList.toggle('collapsed');
+        });
+
+        // Pipeline Mode Buttons
+        document.querySelectorAll('.mode-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            STATE.mode = btn.dataset.mode;
+            updateVisionOverlays();
+            updateInspector();
+          });
+        });
+
+        // Confidence Slider
+        const confSlider = document.getElementById('conf-slider');
+        confSlider.addEventListener('input', (e) => {
+          STATE.confThreshold = parseFloat(e.target.value);
+          document.getElementById('conf-value').textContent = STATE.confThreshold.toFixed(2);
+          recomputePickRanks();
+        });
+
+        // Overlay Toggles
+        document.getElementById('toggle-masks').addEventListener('change', (e) => { STATE.showMasks = e.target.checked; updateVisionOverlays(); });
+        document.getElementById('toggle-pca').addEventListener('change', (e) => { STATE.showPCA = e.target.checked; updateVisionOverlays(); });
+        document.getElementById('toggle-tags').addEventListener('change', (e) => { STATE.showTags = e.target.checked; updateVisionOverlays(); });
+        document.getElementById('toggle-frustum').addEventListener('change', (e) => { STATE.showFrustum = e.target.checked; updateVisionOverlays(); });
+
+        // Robot Action Buttons
+        document.getElementById('btn-run-seq').addEventListener('click', startPickSequence);
+
+        document.getElementById('btn-pick-selected').addEventListener('click', () => {
+          const obj = tableObjects.find((o) => o.id === STATE.selectedId && !o.picked);
+          if (obj) {
+            STATE.isRunningSequence = false;
+            STATE.isPaused = false;
+            startPickObject(obj);
+          }
+        });
+
+        document.getElementById('btn-pause').addEventListener('click', (e) => {
+          STATE.isPaused = !STATE.isPaused;
+          e.target.textContent = STATE.isPaused ? 'Resume' : 'Pause';
+          setSimStatus(STATE.isPaused ? 'PAUSED' : 'RUNNING', STATE.isPaused ? 'bg-amber-400' : 'bg-cyan-400');
+        });
+
+        document.getElementById('btn-randomize').addEventListener('click', () => {
+          STATE.isRunningSequence = false;
+          robot.phase = 'RETURN';
+          spawnClutteredObjects(true);
+          setSimStatus('CLUTTER RANDOMIZED', 'bg-emerald-400');
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+          STATE.isRunningSequence = false;
+          STATE.isPaused = false;
+          document.getElementById('btn-pause').textContent = 'Pause';
+          robot.phase = 'RETURN';
+          spawnClutteredObjects(false);
+          setSimStatus('IDLE · READY', 'bg-emerald-400');
+        });
+
+        // Camera Presets
+        document.getElementById('cam-iso').addEventListener('click', () => {
+          camera.position.set(3.2, 3.1, 3.6);
+          controls.target.set(0, 0.35, 0.05);
+        });
+        document.getElementById('cam-top').addEventListener('click', () => {
+          camera.position.set(0, 4.4, 0.05);
+          controls.target.set(0, 0.0, -0.05);
+        });
+        document.getElementById('cam-arm').addEventListener('click', () => {
+          camera.position.set(1.55, 1.45, 2.25);
+          controls.target.set(0, 0.45, 0.35);
+        });
+
+        // 3D Raycast Object Click (Inspect / SAM 2.1)
+        renderer.domElement.addEventListener('pointerdown', (event) => {
+          if (event.button !== 0) return;
+          const rect = renderer.domElement.getBoundingClientRect();
+          mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(mouse, camera);
+
+          const meshes = [];
+          tableObjects.forEach((o) => {
+            if (!o.picked) o.meshGroup.traverse((c) => { if (c.isMesh) meshes.push(c); });
+          });
+
+          const hits = raycaster.intersectObjects(meshes, false);
+          if (hits.length > 0 && hits[0].object.userData.objId) {
+            selectObject(hits[0].object.userData.objId);
+          }
+        });
+
+        // Resize Handler
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      // =========================================================================
+      // 11. MAIN ANIMATION LOOP
+      // =========================================================================
+      let lastTime = performance.now();
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        controls.update();
+        updateRobotStateMachine(dt);
+        updateProjectedTags();
+        renderOverheadPiP();
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        initScene();
+        bindUIEvents();
+        animate(performance.now());
+      };
+    })();
+  </script>
+</body>
+</html>
